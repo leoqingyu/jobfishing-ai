@@ -1,5 +1,7 @@
 # jobfishing AI Skills
 
+[![jobfishing-ai MCP server](https://glama.ai/mcp/servers/leoqingyu/jobfishing-ai/badges/score.svg)](https://glama.ai/mcp/servers/leoqingyu/jobfishing-ai)
+
 **jobfishing** ([jobfish.ing](https://jobfish.ing), formerly JobMatchFlow) is a free AI job search and CV matching service for Switzerland, Luxembourg, Germany and the Netherlands. This repository is its open-source part: tools that let your own AI agent run the search for any country. (The name is a pun on fishing for jobs; it has nothing to do with jobs in the fishing industry. More: [jobfish.ing/about](https://jobfish.ing/about).)
 
 Dated job market figures for these countries: [jobfish.ing/answers](https://jobfish.ing/answers/).
