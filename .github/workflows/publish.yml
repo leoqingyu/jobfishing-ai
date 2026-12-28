@@ -1,0 +1,41 @@
+# Publishes the MCP server to PyPI and then to the official MCP Registry. Run by hand after raising the version in
+# pyproject.toml and server.json. No stored secrets: PyPI trusted publishing and the Registry both use GitHub's OIDC.
+name: Publish MCP server
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Versions agree
+        run: |
+          python - <<'PY'
+          import json, tomllib
+          v = tomllib.load(open("plugins/jobfishing/pyproject.toml", "rb"))["project"]["version"]
+          s = json.load(open("server.json"))
+          assert s["version"] == v and all(p["version"] == v for p in s["packages"]), (v, s)
+          PY
+      - name: Build
+        run: pip install build && python -m build plugins/jobfishing
+      - name: PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: plugins/jobfishing/dist
+          skip-existing: true
+      - name: MCP Registry
+        run: |
+          curl -fsSL https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz | tar xz mcp-publisher
+          ./mcp-publisher login github-oidc
+          # PyPI can take a minute to show a new release to the Registry's ownership check.
+          for i in 1 2 3 4 5; do ./mcp-publisher publish && exit 0; sleep 60; done
+          exit 1

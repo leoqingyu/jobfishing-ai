@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.leoqingyu/jobfishing",
+  "title": "jobfishing",
+  "description": "Find, score and track jobs: Swiss, Luxembourg, German and Dutch lists, or crawl any market.",
+  "websiteUrl": "https://jobfish.ing/ai-agents",
+  "repository": {"url": "https://github.com/leoqingyu/jobfishing-ai", "source": "github"},
+  "version": "0.8.0",
+  "packages": [
+    {"registryType": "pypi", "identifier": "jobfishing-agent", "version": "0.8.0", "runtimeHint": "uvx", "transport": {"type": "stdio"}}
+  ]
+}
