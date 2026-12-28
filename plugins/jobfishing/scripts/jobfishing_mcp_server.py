@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import atexit
 import base64
 import binascii
@@ -20,7 +21,9 @@ from typing import Any
 from urllib.parse import quote
 
 import requests
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.types import CallToolResult, TextContent
+from mcp.types import Tool as MCPTool
 
 
 # One authorization covers both sites: the token is issued by the main site and copied to VIP (hash only), so the same
@@ -349,7 +352,90 @@ def _status_is_no_op(current: str, requested: str) -> bool:
 
 from jobfishing_engine import crawl as _crawl, rank as _rank, store as _store, web as _web  # noqa: E402  local discovery engine
 
-mcp = MCPServer(
+# ---- Tools the server describes itself. ------------------------------------------------------------------------------
+# Companies, job search, settings, experience editing, Resume Studio and whatever comes next are not written out here:
+# the list comes from GET /api/v1/agent/tools and a call goes to POST /api/v1/agent/tools/{name}, so a tool added on the
+# server reaches every install without a release. A tool defined in this file wins over a server one of the same name
+# (those add caching, local files and repeat protection).
+_remote_tools: dict[str, dict[str, Any]] = {}
+_remote_site: str | None = None
+
+
+def _fetch_remote_tools() -> dict[str, dict[str, Any]]:
+    """The current site's list; empty before authorization and on a site that does not serve one."""
+    global _remote_tools, _remote_site
+    if _remote_site != current_site:
+        _remote_tools, _remote_site = {}, current_site
+    if not TOKEN:
+        return {}
+    try:
+        _remote_tools = {t["name"]: t for t in _call("GET", "/api/v1/agent/tools")["tools"]}
+    except (requests.RequestException, RuntimeError, KeyError, ValueError) as exc:
+        print(f"[jobfishing] server tool list not loaded: {exc}", file=sys.stderr)
+    return _remote_tools
+
+
+def _tool_result(text: str, is_error: bool = False) -> CallToolResult:
+    return CallToolResult(content=[TextContent(type="text", text=text)], is_error=is_error)
+
+
+def _save_returned_file(result: Any) -> Any:
+    """A file comes back as Base64: write it to disk and hand the agent the path instead of the bytes."""
+    if not isinstance(result, dict) or not result.get("content_base64"):
+        return result
+    result = dict(result)
+    content = base64.b64decode(result.pop("content_base64"), validate=True)
+    folder = _STATE_DIR / "exports"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / _safe_exact_filename(result.get("filename"))
+    path.write_bytes(content)
+    result["local_path"] = str(path.resolve())
+    return result
+
+
+def _run_remote_tool(name: str, arguments: dict[str, Any], effect: str) -> CallToolResult:
+    try:
+        data = _call("POST", f"/api/v1/agent/tools/{name}", json={"arguments": arguments})
+        result = _save_returned_file(data["result"])
+    except requests.HTTPError as exc:
+        # The server's reason (bad argument, not found, ...) is what lets the agent correct itself; keep it.
+        try:
+            detail = exc.response.json().get("detail")
+        except (ValueError, AttributeError):
+            detail = None
+        status = exc.response.status_code if exc.response is not None else "?"
+        return _tool_result(f"{status}: {detail or exc}", is_error=True)
+    except (requests.RequestException, RuntimeError, KeyError, ValueError, OSError) as exc:
+        return _tool_result(str(exc), is_error=True)
+    if effect != "read":
+        _invalidate("context", "jobs", "tracking")
+    return _tool_result(json.dumps(result, ensure_ascii=False))
+
+
+class _JobfishingServer(MCPServer):
+    async def list_tools(self) -> list[MCPTool]:
+        local = await super().list_tools()
+        remote = await asyncio.to_thread(_fetch_remote_tools)
+        taken = {tool.name for tool in local}
+        return local + [
+            MCPTool(name=t["name"], description=t["description"], input_schema=t["input_schema"])
+            for t in remote.values()
+            if t["name"] not in taken
+        ]
+
+    async def call_tool(self, name, arguments, context=None):
+        if self._tool_manager.get_tool(name) is not None:
+            return await super().call_tool(name, arguments, context)
+        remote = _remote_tools if _remote_site == current_site else {}
+        if name not in remote:
+            remote = await asyncio.to_thread(_fetch_remote_tools)
+        if name not in remote:
+            hint = "" if TOKEN else " Not authorized yet: call start_device_authorization."
+            return _tool_result(f"No tool named {name!r} on the {current_site} site.{hint}", is_error=True)
+        return await asyncio.to_thread(_run_remote_tool, name, arguments or {}, remote[name].get("effect", "write"))
+
+
+mcp = _JobfishingServer(
     name="jobfishing",
     instructions=(
         "For every new application pulse, first ask the user to confirm jobfishing Basic Info, "
@@ -365,7 +451,11 @@ mcp = MCPServer(
         "install or create alternative jobfishing clients. Never store ATS passwords in notes. Job discovery "
         "outside the jobfishing library works without any account: crawl_jobs fetches into a local SQLite, "
         "list_local_jobs/get_local_job read it, save_scores stores the judgments the agent made, recommend "
-        "ranks local and (when authorized) jobfishing jobs on one scale. Tracking and applying stay in the app."
+        "ranks local and (when authorized) jobfishing jobs on one scale. Tracking and applying stay in the app. Once "
+        "authorized, more tools appear for companies, job search, settings, experience and documents. When one answers "
+        "needs_confirmation, show the user its preview and call again with the confirm code only after they agree. "
+        "Search settings, filters and the free region cannot be changed by you: get_settings gives the page where the "
+        "user does it."
     ),
 )
 
@@ -398,7 +488,7 @@ def start_device_authorization() -> dict[str, Any]:
 
 
 @mcp.tool()
-def finish_device_authorization() -> dict[str, Any]:
+async def finish_device_authorization(ctx: Context) -> dict[str, Any]:
     """Poll once after the user approves the displayed device code."""
     global pending_device_code
     if TOKEN:
@@ -416,6 +506,10 @@ def finish_device_authorization() -> dict[str, Any]:
     if status == "approved" and data.get("token"):
         pending_device_code = None
         _accept_token(data["token"])
+        try:
+            await ctx.notify_tools_changed()  # the server's tools can be listed now
+        except Exception:
+            pass  # a client that ignores it gets them after a restart
         return {"authorized": True}
     if status in {"denied", "expired", "delivered"}:
         pending_device_code = None

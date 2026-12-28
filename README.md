@@ -21,6 +21,7 @@ Everything below is a sentence you paste into Codex or Claude Code. You never ru
 | See and manage them on a page | "Open the jobfishing dashboard" | No | None |
 | Score against your full profile | (asked for automatically when you are signed in) | Yes | Fill in your profile in the app |
 | Keep the best ones in the app | "Save the top 10 to my jobfishing account" | Yes | Sign in once |
+| Look up companies and follow them, search the job library, edit your experience and resumes | "Which companies I follow have new roles?" | Yes | Sign in once |
 | Tailor a CV and cover letter | "Use $jobfishing-tailor for the Acme data engineer job" | Yes | Install LaTeX once (`$jobfishing-materials-setup` does it with you) |
 | A quick cover letter only | "Use $jobfishing-cover-letter-fast for the Acme job" | Yes | None |
 | Apply, and read your inbox | "Use $jobfishing-apply to go through my Saved jobs" | Yes | Your agent's Chrome connection (below) |

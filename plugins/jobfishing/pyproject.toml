@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jobfishing-agent"
-version = "0.7.0"
+version = "0.8.0"
 description = "jobfishing MCP: application sessions plus local job discovery (crawl, score, recommend)"
 requires-python = ">=3.10"
 dependencies = [
